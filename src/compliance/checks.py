@@ -773,6 +773,15 @@ def in_group(r, u, rc, kw, codes):
 SHORT = {"판매비와관리비": "판관비"}   # 카드 이름에 쓰는 표 줄임말
 
 
+BODY_STMT = {"D2": "재무상태표", "D3": "손익계산서", "D4": "포괄손익계산서", "D6": "자본변동표"}
+
+
+def _sce_only(std, q):
+    """자본변동표 전용 요소인지: 비금융 실제 목차가 자본변동표(D61…)·자본변동표 추가공시(D8004…)뿐."""
+    rs = [x for x in std.elem_roles.get(q, ()) if not FIN_ROLE_RE.match(x)]
+    return bool(rs) and all(x.startswith(("D61", "D8004")) for x in rs)
+
+
 def make_other_in(name):
     def check(r, std):
         g = _group_ctx(std)[name]
@@ -798,6 +807,12 @@ def make_other_in(name):
             for n, p, tb, t, pl in r.role_nodes(u):
                 if std_items(std, n) and n not in g["U_all"] and (rc, n) not in seen:
                     seen.add((rc, n))
+                    if name == "현금흐름" and rc[:2] == "D5" and _sce_only(std, n):
+                        # 자본변동표 전용요소를 현금흐름표 본문에 씀 → 요소 선택 오류(설명회 교재 205쪽)
+                        out.append(Finding(S4, f"{SHORT.get(name, name)} 표에 표준 외 요소", ERR, rc, n,
+                                           "자본변동표 전용요소를 현금흐름표에서 사용 — 현금흐름표 요소(D510000·D520000에서 검색) 사용"
+                                           " (설명회 교재 205쪽: 재무제표 간 전용 항목 혼용 금지)", table=t or "", parent=tb or ""))
+                        continue
                     out.append(Finding(S4, f"{SHORT.get(name, name)} 표에 표준 외 요소", REV, rc, n,
                                        f"표준 {name} 표에 없는 요소", table=t or "", parent=tb or ""))
         return out
@@ -871,19 +886,21 @@ def check_cf_dedicated_out(r, std):
             if _cf_named(r, t, p):
                 continue
             loc, lab = n.split(":")[-1], re.sub(r"\s", "", std.label_ko.get(n, ""))
-            sce = bool(re.match(r"D6\d{5}$", rc))
+            # 본문 재무제표(재무상태표·손익계산서·자본변동표)에 현금흐름 전용요소 → 요소 선택 오류(주석 변동내역 표는 제외)
+            stmt = BODY_STMT.get(rc[:2]) if re.match(r"D[2346]\d{5}$", rc) else None
             adj = loc.startswith("AdjustmentsFor") or lab.endswith("조정")
             fin_only = all(FIN_ROLE_RE.match(x) for x in std.elem_roles[n])
-            if sce or (adj and not re.match(r"D2\d{5}$", rc)):
+            if stmt or adj:
                 rep = _cf_replacement(std, n, exclusive)
-                where = "자본변동표" if sce else "손익 표"
+                where = stmt or "손익 표"
                 why = (f"현금흐름 전용요소를 {where}에서 사용 — " +
                        (f"표준요소 {rep} 사용" if rep else
-                        "자본변동표 요소(D610000·D800400에서 검색) 사용" if sce else "현금흐름표 밖에서 쓸 표준요소 확인"))
-                if sce:
-                    why += " (설명회 교재 205쪽: 자본변동표·현금흐름표 항목 혼용 금지)"
-                # 자본변동표에 현금흐름 요소는 요소 선택 오류 — 대체 요소를 못 찾아도 근거는 명확
-                basis = "명확" if (rep or sce) else "약함"
+                        "자본변동표 요소(D610000·D800400에서 검색) 사용" if stmt == "자본변동표" else
+                        f"{stmt} 서식의 요소 사용" if stmt else "현금흐름표 밖에서 쓸 표준요소 확인"))
+                if stmt:
+                    why += " (설명회 교재 205쪽: 재무제표 간 전용 항목 혼용 금지)"
+                # 본문 재무제표에 현금흐름 요소는 요소 선택 오류 — 대체 요소를 못 찾아도 근거는 명확
+                basis = "명확" if (rep or stmt) else "약함"
             elif fin_only and PL_NAME_RE.search(loc):
                 why, basis = "금융업 현금흐름 목차에만 있는 요소를 손익 표에서 사용 — 일반 손익 요소 확인", "약함"
             else:
