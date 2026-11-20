@@ -1171,7 +1171,27 @@ def g5_028(r, std):
         if best:
             out.append(_f(r, "G5-028", rc, t, f"확장 표 '{_lab(r, t)}' — 같은 목차의 표준 표 '{std.label_ko.get(best[1])}'(미사용) 사용",
                           basis="명확" if best[0] == 1 else "약함", table=t, pair=[best[1]]))
+        elif SUPPLIER_FIN_LAB.search(_lab(r, t) or ""):
+            # 공급자금융약정 표준 표(D851100 소속, 가이드 부록 인쇄 388쪽)가 생겼으므로 어느 목차에 있든 확장 표는 교체 대상
+            # (설명회 2026 하반기 교재 186쪽 '기존에 확장항목으로 만든 표의 수정 필요')
+            # 이름이 표준 표와 비슷하면(같은 내용) 명확, 아니면(이자율·조건 등 표준 표에 없을 수 있는 내용) 확인 권장
+            cands = [IF + "DisclosureOfRangeOfPaymentDueDatesOfFinancialLiabilitiesThatArePartOfSupplierFinanceArrangementsTable",
+                     IF + "DisclosureOfFinancialLiabilitiesThatArePartOfSupplierFinanceArrangementsTable"]
+            sims = []
+            for x in cands:
+                b = _bigram(_core_lab(std.label_ko.get(x, "")))
+                sims.append((len(a & b) / len(a | b) if a and b else 0, x))
+            sim, x = max(sims)
+            if sim < 0.6:
+                rng = any(re.search(r"지급기일|지급기한|일수|청구서", _lab(r, q) or "") for q in info["items"]) or re.search(r"지급기일|지급기한", _lab(r, t) or "")
+                x = cands[0] if rng else cands[1]
+            out.append(_f(r, "G5-028", rc, t, f"공급자금융약정을 확장 표 '{_lab(r, t)}'로 — 표준 표 '{std.label_ko.get(x, x)}' 사용 검토"
+                                              "(공급자금융약정 [축]·멤버, 기초·기말 금융부채 또는 지급기일 일수 행)",
+                          basis="명확" if sim >= 0.6 else "약함", table=t, pair=[x]))
     return out
+
+
+SUPPLIER_FIN_LAB = re.compile(r"공급자\s*금융\s*약정")
 
 
 G5_031_ROLES = ("D82210", "D82318", "D82510", "D83261")   # 유형자산·무형자산·투자부동산·리스(p116·195·200·216·219)
