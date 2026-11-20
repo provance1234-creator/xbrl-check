@@ -1282,6 +1282,35 @@ def check_same_name_std(r, std):
                 why, basis = f"같은 이름의 표준요소 {cands[0]}이 있음(금액 미입력이라 금액 대조 불가) — 표준요소 사용 검토", "약함"
             out.append(Finding(S6, "같은 이름 표준요소가 있는 확장요소", ERR, rc, n, why,
                                table=t or "", parent=tb or "", extra={"basis": basis}))
+    return out + _same_name_std_members(r, std)
+
+
+# 확장 멤버 앞에 붙은 상품·구분 이름(이걸 떼면 표준 멤버와 같은 이름) — 예: '사채할인발행차금' → 할인발행차금 [구성요소]
+MEMBER_PREFIX_RE = re.compile(r"^(차감[:：]?|\(차감\)|전환사채|교환사채|신주인수권부사채|사채|전환상환우선주부채|상환전환우선주부채)+")
+
+
+def _same_name_std_members(r, std):
+    """표준 축 아래 확장 멤버인데 같은 축에 같은 이름의 표준 멤버가 있으면(표준으로 입력 가능) 지적.
+    이름이 같거나, 앞에 상품·구분 이름만 붙은 경우(사채할인발행차금 ↔ 할인발행차금)만 본다.
+    '유형자산 및 투자부동산'처럼 표준 멤버 이름으로 끝나기만 하는 것은 묶음·하위 개념이라 제외."""
+    out, seen = [], set()
+    for rc, t, ax, m, src in axis_member_pairs(r):
+        if src != "pre" or std.is_std(m) or not std.is_std(ax) or name_kind(m) != "member" or (rc, ax, m) in seen:
+            continue
+        core = re.sub(r"\[구성요소\]?|\(사용중단\)|\s", "", r.label(m) or "")
+        if len(core) < 2:
+            continue
+        pool = sorted(x for x in std.axis_members[ax] | std.pre_axis_members[ax]
+                      if x.endswith("Member") and x not in std.deprecated)
+        bare = MEMBER_PREFIX_RE.sub("", core)
+        hit = next((x for x in pool if _lab_core(std.label(x)) == core), None) or \
+            next((x for x in pool if bare != core and _lab_core(std.label(x)) == bare), None)
+        if not hit:
+            continue
+        seen.add((rc, ax, m))
+        out.append(Finding(S6, "같은 이름 표준요소가 있는 확장요소", ERR, rc, m,
+                           f"확장 멤버 '{r.label(m)}' — {r.label(ax)} 아래에 표준 멤버 '{std.label(hit)}'({hit})가 있음, 표준 멤버로 입력",
+                           table=t or "", extra={"basis": "명확", "axis": ax}))
     return out
 
 

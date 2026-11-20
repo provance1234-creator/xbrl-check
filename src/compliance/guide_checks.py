@@ -3126,6 +3126,106 @@ def g5c_038(r, std):
             if a in ns and b in ns:
                 out.append(_f(r, "G5C-038", rc, a, f"'{_lab(r, a)}'와 '{_lab(r, b)}'를 함께 사용 — 금융기관 차입금은 '금융기관 차입금(사채 제외)' 계열 행으로 유형 수준 맞춤",
                               basis="약함", pair=[b]))
+    return out + _borr_term_checks(r, std)
+
+
+# 차입금 만기 구조(가이드 p232-234, 설명회 교재 '차입금 세부 항목'): 장기·단기는 차입 시점, 유동·비유동은 결산일 기준.
+# ① 단기(Current X) ② 장기 전체 = 유동성+비유동성(Non-current X) ③ 유동성 대체(Current portion of non-current X)
+# ④ 비유동성 부분(Non-current portion of non-current X) ⑤ 단기+유동성(Current X and current portion of non-current X)
+BORR_TERM_NAME = {1: "① 단기", 2: "② 장기 전체(유동성 대체 부분 포함)", 3: "③ 장기의 유동성 대체 부분",
+                  4: "④ 장기의 비유동성 부분", 5: "⑤ 단기+유동성 대체 부분"}
+BORR_KIND_RE = re.compile(r"(borrowings|loans received|bonds issued|notes and debentures issued|commercial papers issued)$")
+
+
+def _borr_term(std, q):
+    """차입금 요소의 만기 구조 유형(1~5), 해당 없으면 0. 영문 라벨로 판정(한글 라벨은 '유동/단기'가 섞여 있음 — 예: ShorttermBorrowings '유동 차입금')."""
+    en = std.label_en.get(q, "").strip().lower()
+    if not en or "," in en or not BORR_KIND_RE.search(en):
+        return 0
+    if re.match(r"(other )?current .+ and current portion of ", en):
+        return 5
+    if en.startswith("current portion of "):
+        return 3
+    if en.startswith("non-current portion of "):
+        return 4
+    if re.match(r"(other )?current ", en):
+        return 1
+    if re.match(r"(other )?non-current ", en):
+        return 2
+    return 0
+
+
+def _borr_kind(std, q):
+    """차입 유형: 'borrowings'(전체)·'other borrowings'·'loans received'(담보·무담보 포함)·'bonds issued' 등."""
+    en = std.label_en.get(q, "").strip().lower()
+    m = BORR_KIND_RE.search(en)
+    k = m.group(1) if m else ""
+    return ("other " + k) if re.match(r"(current portion of |non-current portion of )?other ", en) else k
+
+
+def _row_alias(r, q, pl):
+    """그 자리에 표시되는 한글 이름(pref_label 역할의 라벨, 없으면 기본 라벨)."""
+    role = (pl or "").rsplit("/", 1)[-1] or "label"
+    for lang, lr, text in r.all_labels.get(q, []):
+        if lang == "ko" and lr == role:
+            return text
+    return _lab(r, q)
+
+
+def _borr_term_checks(r, std):
+    out, seen = [], set()
+
+    def add(rc, q, why, basis="명확", pair=None):
+        if (rc, q) not in seen:
+            seen.add((rc, q))
+            out.append(_f(r, "G5C-038", rc, q, why, basis=basis, pair=pair))
+
+    for u in r.uris():
+        rc = r.role_code(u)
+        nodes = r.role_nodes(u)
+        # (1) 재무상태표 위치: 유동부채에는 ①③⑤, 비유동부채에는 ④
+        if _stmt(rc) == "BS":
+            for sec, ok in (("CurrentLiabilities", {1, 3, 5}), ("NoncurrentLiabilities", {4})):
+                under = _subtree(r, u, IF + sec) | _subtree(r, u, IF + sec + "Abstract")
+                for q in sorted(under):
+                    t = _borr_term(std, q)
+                    if t and t not in ok:
+                        want = "④ '…의 비유동성 부분'" if sec.startswith("Non") else "③ '…의 유동성 대체 부분'(처음부터 단기면 ①, 둘을 합친 행이면 ⑤)"
+                        add(rc, q, f"{_lab(r, IF + sec)} 아래에 {BORR_TERM_NAME[t]} 요소 '{_lab(r, q)}' — "
+                                   f"장기·단기는 차입 시점, 유동·비유동은 결산일 기준. 이 자리는 {want}")
+            # (2) 유동부채 바로 아래에 ⑤와 ①/③을 나란히 쓰면 ⑤가 ①·③을 이미 포함 → 중복
+            par = defaultdict(set)
+            for n, p, tb, t, pl in nodes:
+                if p:
+                    par[p].add(n)
+            for p, kids in par.items():
+                fives = [q for q in kids if _borr_term(std, q) == 5]
+                for q in fives:
+                    k5 = _borr_kind(std, q)
+                    # 같은 차입 유형끼리만(⑤가 차입금 전체 수준이면 모든 유형과 겹침)
+                    others = [o for o in kids if _borr_term(std, o) in (1, 3)
+                              and (k5 == "borrowings" or _borr_kind(std, o) == k5)]
+                    if others:
+                        add(rc, q, f"'{_lab(r, q)}'(⑤ 단기+유동성)와 '{_lab(r, others[0])}'({BORR_TERM_NAME[_borr_term(std, others[0])]})를 같은 단계에 함께 사용 — "
+                                   "⑤는 ①단기와 ③유동성 대체 부분을 모두 포함. 단기 부분만이면 ① 요소 사용", pair=[others[0]])
+        # (3) 표시 이름(별칭)과 요소의 만기 구조가 다름 — 예: '유동성장기차입금'은 ③(장기 차입금의 유동성 대체 부분)
+        for n, p, tb, t, pl in nodes:
+            tt = _borr_term(std, n)
+            if not tt:
+                continue
+            a = _row_alias(r, n, pl).replace(" ", "")
+            a = re.sub(r"\([^()]*(제외|차감전|포함)\)|[^()]*제외", "", a).replace("비유동성", "비유동")   # '(유동성장기차입금 제외)'·'비유동성' 제거
+            says = None
+            if "유동성" in a and "단기" not in a and tt in (1, 2, 4):
+                says = "유동성 대체(③)"
+            elif "단기" in a and "장기" not in a and "유동성" not in a and tt in (2, 3, 4):
+                says = "단기(①)"
+            elif "장기" in a and "단기" not in a and "유동성" not in a and "유동" not in a.replace("비유동", "") and tt in (1, 5):
+                says = "장기(②·④)"
+            if says:
+                add(rc, n, f"표시 이름 '{_row_alias(r, n, pl)}'은 {says}인데 요소는 {BORR_TERM_NAME[tt]} '{_lab(r, n)}' — "
+                           "장기·단기는 차입 시점, 유동·비유동은 결산일 기준(유동성장기차입금 = 장기 차입금의 유동성 대체 부분)",
+                    basis="약함")   # 표시 이름은 회사가 자유롭게 쓰므로 확인 권장
     return out
 
 
