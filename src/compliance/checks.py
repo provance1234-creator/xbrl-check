@@ -1830,6 +1830,112 @@ def check_block_targets(r, std):
                     extra={"basis": "명확"})]
 
 
+# 배출권(설명회 2026 하반기 교재 187~188쪽): 금액과 수량은 데이터 타입이 다른 별개 항목, 표준 항목 사용.
+#  2026 택사노미에 배출권 표준 행이 생겼으므로 그대로 따른다. 표준 목차(D824100) 입력 행은 수량 = pureItemType,
+#  금액 = monetaryItemType뿐(문자 입력 행 없음). 표준으로 못 쓰는 것은 확장하되 대응 표준 행의 데이터 타입·기간유형·차대변을 따른다.
+#  → 수량 행은 작성기 행 데이터 타입 '소수점(decimal)/지정단위(pure)'(가이드 p18·63: 통화 이외 단위 숫자) — 문자·금액(monetary)이면
+#  지적(금액 행이 섞인 표도 예외 없음). 확장 행의 기간유형·차대변이 대응 표준 행과 다르면 지적. 속성이 같으면 표준 행 사용 검토만 안내(약함).
+EMIS_RE = re.compile(r"배출권|배출량|배출부채|tCO2", re.I)
+EMIS_QTY_RE = re.compile(r"수량|tCO2|톤|배출량|이월량|초과배출", re.I)
+EMIS_SKIP_RE = re.compile(r"이익|손실|비용|수익|충당부채|설명|기술|판단|정책|공시")
+EMIS_BAL_RE = re.compile(r"기초|기말|보유|잔액")
+EMIS_FLOW = [   # (낱말, 수량 표준, 금액 표준) — 변동 행
+    (r"무상할당", "dart:IncreaseDecreaseThroughQuantityOfFreeQuotaEmissionRightsTco2eq", "dart:IncreaseDecreaseThroughFreeQuotaEmissionRights"),
+    (r"추가할당", "dart:AdditionalAllocationEmissionRightsQuantityOfEmissionRightsTco2eq", "dart:AdditionalAllocationEmissionRights"),
+    (r"할당\s*취소", "dart:UnallocatedQuantityOfEmissionRightsTco2eq", "dart:UnallocatedEmissionRights"),
+    (r"매입|매각|구입|판매", "dart:BuySellQuantityOfEmissionRightsTco2eq", "dart:BuySellEmissionRights"),
+    (r"제출|사용", "dart:SubmissionToGovernmentQuantityOfEmissionRightsTco2eq", "dart:SubmissionToGovernmentEmissionRights"),
+    (r"차입|이월", "dart:BorrowingCarryoverQuantityOfEmissionRightsTco2eq", "dart:BorrowingCarryoverEmissionRights"),
+    (r"재분류", "dart:ReclassificationQuantityOfEmissionRightsTco2eq", "dart:ReclassificationEmissionRights"),
+]
+
+
+def _emis_cand(lab, isq, quota_tb=False):
+    """확장 배출권 행에 대응하는 표준 행(없으면 None). quota_tb: 계획기간별 무상할당 수량 표(변동내역 표 아님)."""
+    bal = bool(EMIS_BAL_RE.search(lab))
+    if quota_tb and isq and "무상할당" in lab and "기초" not in lab:   # 교재 188쪽: 기말 무상할당 수량은 instant 항목
+        return "dart:QuantityOfFreeQuotaEmissionRightsTco2eq"
+    if "담보" in lab:
+        return "dart:QuantityOfEmissionPermitsProvidedAsCollateral" if isq else "dart:EmissionRightsProvidedAsCollateral"
+    if "배출부채" in lab:
+        if bal:
+            return "dart:EmissionLiabilitiesQuantityOfEmissionRightsTco2eq" if isq else "dart:EmissionLiabilities"
+        if re.search(r"전입|설정|증가", lab):
+            return "dart:AdditionEmissionLiabilityQuantityOfEmissionRightsTco2eq" if isq else "dart:AdditionEmissionLiability"
+        if re.search(r"환입|감소|상계|정산", lab):
+            return "dart:ReversalEmissionLiabilityQuantityOfEmissionRightsTco2eq" if isq else "dart:ReversalEmissionLiability"
+        return None
+    if "초과" in lab:
+        return None
+    if isq and re.search(r"예상|추정|배출량", lab):
+        return "dart:EstimatesOfGreenhouseGasEmissions"
+    if bal:
+        if isq and "무상할당" in lab and "기말" in lab and "기초" not in lab:
+            return "dart:QuantityOfFreeQuotaEmissionRightsTco2eq"
+        return "dart:QuantityOfEmissionRightTco2eq" if isq else "dart:EmissionRight"
+    for kw, qs, am in EMIS_FLOW:
+        if re.search(kw, lab):
+            return qs if isq else am
+    return None
+
+
+def check_emission(r, std):
+    from .guide_checks import _local   # 확장요소는 작성기 ID 꼬리(Of+소속 항목·표)를 뗀 자기 이름
+    out, seen = [], set()
+    units = defaultdict(set)
+    for f in r.facts:
+        units[f["q"]].add((f.get("unit") or "").split(":")[-1])
+    # 작성기 확장 행 타입 목록에는 pure가 따로 없고 '소수점(decimal)/지정단위(pure)'가 한 선택지 → decimal = pure로 본다
+    TN = {"pure": "소수점/지정단위", "monetary": "금액(monetary)", "string": "문자", "decimal": "소수점/지정단위", "shares": "주식 수"}
+    tname = lambda t: next((v for k, v in TN.items() if k in (t or "").lower()), t or "?")
+    for u in r.uris():
+        rc = r.role_code(u)
+        for t, info in r.tables(u).items():
+            rows = [q for q in dict.fromkeys(info["items"]) if r.kind(q) == "item"]
+            # 표 이름이 배출권·온실가스 표면 그 표의 행 전체가 배출권 행('보유수량'·'이월량'처럼 배출권 낱말이 없는 행 포함)
+            emis = rows if re.search(r"배출|온실가스", r.label(t) or "") else [q for q in rows if EMIS_RE.search(r.label(q) or "")]
+            quota_tb = bool(re.search(r"무상할당", r.label(t) or "")) and not re.search(r"변동|증감", r.label(t) or "")
+            for q in emis:
+                if (rc, q) in seen:
+                    continue
+                lab = r.label(q) or ""
+                ext = not std.is_std(q)
+                att = (r.ext_attr.get(q) or {}) if ext else (std.concepts.get(q) or {})
+                if att.get("abstract"):
+                    continue
+                typ = att.get("type") or ""
+                isq = (bool(EMIS_QTY_RE.search(lab)) and not re.search(r"금액|장부", lab)) \
+                    or bool(re.search(r"Quantity|Tco2|Tons", _local(q))) or "pure" in units[q] or "pure" in typ.lower()
+                issues = []
+                if isq and tname(typ) != "소수점/지정단위" and not re.search(r"설명|기술|판단|정책", lab):
+                    issues.append(f"수량인데 데이터 타입 {tname(typ)}")
+                cand = None
+                if ext and not EMIS_SKIP_RE.search(lab):
+                    cand = _emis_cand(lab, isq, quota_tb)
+                    sc = std.concepts.get(cand) or {} if cand else {}
+                    if cand and sc:
+                        ctyp = sc.get("type") or ""
+                        if not isq and tname(typ) != tname(ctyp):
+                            issues.append(f"데이터 타입 {tname(typ)} ≠ 표준 {tname(ctyp)}")
+                        if att.get("period_type") and sc.get("period_type") and att["period_type"] != sc["period_type"]:
+                            issues.append(f"기간유형 {att['period_type']} ≠ 표준 {sc['period_type']}")
+                        if sc.get("balance") and att.get("balance") and att["balance"] != sc["balance"]:
+                            issues.append(f"차변/대변 {att['balance']} ≠ 표준 {sc['balance']}")
+                if issues:
+                    seen.add((rc, q))
+                    ref = f"표준 행 '{std.label(cand)}'({cand})" if cand else "수량 표준 행(톤(tCO2-eq), pure)"
+                    out.append(Finding(S6, "배출권 수량·표준 항목", ERR, rc, q,
+                                       f"'{lab}' — {', '.join(issues)} — {ref} 사용 우선, 확장하면 그 행의 데이터 타입·속성을 따름"
+                                       + (" (수량은 작성기 행 데이터 타입 '소수점(decimal)/지정단위(pure)')" if isq else ""),
+                                       table=t, extra={"basis": "명확"}))
+                elif cand:
+                    seen.add((rc, q))
+                    out.append(Finding(S6, "배출권 수량·표준 항목", ERR, rc, q,
+                                       f"배출권 확장 행 '{lab}' — 표준 행 '{std.label(cand)}'({cand}) 사용 검토(같은 개념인지 확인)",
+                                       table=t, extra={"basis": "약함"}))
+    return out
+
+
 CHECKS = [
     # section, 카드, level, 함수, 가이드 근거(인쇄쪽·규칙ID), 내부 호환용
     (S1, "총액 요소를 순액 자리에 사용", ERR, check_gross, "p81~82", True),
@@ -1860,6 +1966,7 @@ CHECKS = [
     (S6, "중요계정 확장", ERR, check_key_account_ext, "p79", False),
     (S6, "같은 이름 표준요소가 있는 확장요소", ERR, check_same_name_std, "p77·134 (G4-004·G5B-029)", False),
     (S6, "비용 요소 음수 입력", REV, check_negative_expense, "p88", False),
+    (S6, "배출권 수량·표준 항목", ERR, check_emission, "설명회 2026 하반기 교재 187~188, p134·138", False),
     (S6, "블록태깅 대상 주석(참고)", INFO, check_block_targets, "p96, 설명회 2026 하반기 교재 p63", False),
     (S7, "확장요소 기간 유형", ERR, check_period_type, "p42·67·349", False),
     (S7, "확장요소 차변/대변", ERR, check_balance, "p42·67", False),
