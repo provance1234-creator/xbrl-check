@@ -2548,6 +2548,19 @@ def g5c_073(r, std):
         if ax not in _dims(r, f) and (rc, f["q"], 2) not in seen:
             seen.add((rc, f["q"], 2))
             out.append(_f(r, "G5C-073", rc, f["q"], "비PF 보증에 지급보증의 구분 축 없음 — 제공/수취 구분 필수"))
+    # 제공한/제공받은 뜻의 확장 멤버를 도메인 바로 아래(표준 멤버와 같은 단계)에 두면 구조상 제공/수취 구분이 안 됨(p333 마., p130 다.)
+    dom = DART + "TypesOfPaymentGuaranteesDomain"
+    for u, arcs in r.defs.items():
+        rc = r.role_code(u)
+        for a, p, c in arcs:
+            if a != "domain-member" or p != dom or not _is_ext(r, c) or (rc, c, 3) in seen:
+                continue
+            lab = re.sub(r"\s", "", _mlab(r, c) or "")
+            kind = "제공받은 지급보증" if re.search(r"제공받|받은", lab) else "제공한 지급보증" if "제공" in lab else ""
+            if kind:
+                seen.add((rc, c, 3))
+                out.append(_f(r, "G5C-073", rc, c, f"확장 멤버 '{_mlab(r, c)}'를 지급보증의 구분 [도메인] 바로 아래에 둠 — "
+                                                   f"'{kind} [구성요소]' 아래(하위)로 옮겨야 제공/수취 구분이 됨"))
     return out
 
 
