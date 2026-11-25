@@ -14,7 +14,7 @@ from collections import defaultdict
 
 from .common import (Finding, CARRYING_AXIS, REPORTED_MEMBER, CONSEP_AXIS, CONSEP_TABLE,
                      name_kind)
-from .guide_checks import NI_RE, DEDUCT_MEMBERS, _dims as _dims_wo_consep
+from .guide_checks import NI_RE, DEDUCT_MEMBERS, _dims as _dims_wo_consep, _opposite
 
 S1, S2, S3, S4, S5, S6, S7 = ("요소 선택", "택사노미 버전", "축·멤버 구조",
                               "표별 전용 요소", "입력값", "표 구조 추가 점검",
@@ -1373,8 +1373,11 @@ def check_negative_expense(r, std):
         v, ctx = lst[0]
         # 3개월 열에만 음수면 누적 − 이전 분기로 계산된 값일 수 있음을 알린다(G5B-058과 같은 사정)
         q3 = all(_months(r.contexts.get(c) or {}) == 3 for _, c in lst)
+        opp = _opposite(std, q)   # 반대 방향 요소(환입 등)가 따로 있으면 그 요소에 양수로
         out.append(Finding(S6, "비용 요소 음수 입력", REV, "(fact)", q,
-                           f"차변 비용 요소에 음수 {v:,.0f} — 반대부호 라벨로 처리 (작성가이드 p88)"
+                           f"차변 비용 요소에 음수 {v:,.0f} — "
+                           + (f"반대 금액이면 반대 요소 '{std.label_ko.get(opp, opp)}'({opp})에 양수로, 표시만 음수면 반대부호 라벨로 처리 (작성가이드 p88)"
+                              if opp else "반대부호 라벨로 처리 (작성가이드 p88)")
                            + (" (3개월 열만 음수)" if q3 else ""),
                            extra={"basis": "명확", "ctx": ctx}))
     return out

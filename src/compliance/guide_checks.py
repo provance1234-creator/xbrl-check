@@ -1639,6 +1639,41 @@ def _is_3m(r, f):
     return (_ymd(c["end"]) - _ymd(c["start"])).days < 100
 
 
+# 손실·손상 전용 행에 음수로 반대 금액(이익·환입)을 넣으면 안 됨 — 반대 방향 요소가 택사노미에 따로 있으면 그 요소에 양수로.
+#   예: 재고자산 평가손실 ↔ 평가손실환입, 손상차손 ↔ 손상차손환입, 처분손실 ↔ 처분이익. 한글·영문명이 양방향(이익(손실) 등)인 요소는 그대로 둠.
+LOSS_TAIL = re.compile(r"(손실|손상차손|차손)$")
+LOSS_BOTH = re.compile(r"이익|수익|환입|손익|차익")
+LOSS_TWO_WAY_ID = re.compile(r"GainLoss|GainsLosses|LossGain|LossesGains|Reversal|IncomeExpense|ExpenseIncome|EarningsLoss|ProfitLoss|IncomeLoss")
+LOSS_TWO_WAY_EN = re.compile(r"\(gain|gain \(|\(reversal|reversal of|\(income", re.I)
+EXPENSE_ID = re.compile(r"(Expense|CostOfSales|CostOfRevenue|SellingGeneralAndAdministrative)")   # '비용 요소 음수 입력' 카드 몫
+
+
+def _loss_row(q, lab, en):
+    """손실·손상 전용 행인지: 한글명(쉼표로 나눈 부분) 끝이 손실·손상차손·차손이고, 한글·영문명·이름 어디에도 반대 방향이 없음."""
+    core = re.sub(r"(\s*(\[[^\]]*\]|\([^)]*\)))+\s*$", "", lab).strip()
+    return any(LOSS_TAIL.search(p.strip()) for p in core.split(",")) and not LOSS_BOTH.search(lab) \
+        and not LOSS_TWO_WAY_ID.search(_full(q)) and not LOSS_TWO_WAY_EN.search(en or "")
+
+
+def _opposite(std, q):
+    """반대 방향(이익·환입) 표준요소: 이름 규칙으로 찾음(ImpairmentLoss→ReversalOfImpairmentLoss, X→ReversalOfX, Losses→Gains, Loss→Gain).
+    끝의 연도 숫자(InventoryWritedown2011)는 떼고 찾는다. 없으면 None."""
+    loc = re.sub(r"\d+$", "", _full(q))
+    cands = []
+    if "ImpairmentLoss" in loc:
+        cands.append(loc.replace("ImpairmentLoss", "ReversalOfImpairmentLoss"))
+    cands.append("ReversalOf" + loc)
+    if "Losses" in loc:
+        cands.append(loc.replace("Losses", "Gains"))
+    if "Loss" in loc:
+        cands += [loc.replace("Loss", "Gain"), loc.replace("Loss", "Gains")]
+    for c in cands:
+        for p in ("ifrs-full", "dart"):
+            if f"{p}:{c}" in std.concepts and f"{p}:{c}" != q:
+                return f"{p}:{c}"
+    return None
+
+
 def g5b_058(r, std):
     # 3개월 열 음수는 확인 권장(3개월 금액을 누적에서 이전 분기를 빼서 만들면 음수가 생길 수 있음)
     hits = {}
@@ -1648,15 +1683,29 @@ def g5b_058(r, std):
         v = _num(f["value"])
         q = f["q"]
         lab = _lab(r, q)
-        if v is None or v >= 0 or _attr(r, q)["period_type"] == "instant" or not _gain_row(q, lab) or \
+        if v is None or v >= 0 or _attr(r, q)["period_type"] == "instant" or \
                 re.search(r"GainLoss|ProfitLoss|IncomeLoss|IncomeExpense|IncreaseDecrease|Adjustments", _full(q)):
             continue
         if set(_dims(r, f).values()) - {REPORTED_MEMBER, IF + "CarryingAmountMember"}:
             continue
-        h = hits.setdefault((rc, q), {"lab": lab, "cum": None, "q3": None})
+        if _gain_row(q, lab):
+            h = hits.setdefault((rc, q), {"lab": lab, "cum": None, "q3": None})
+        elif q in std.concepts and not EXPENSE_ID.search(_full(q)) and _loss_row(q, lab, std.label_en.get(q, "")) and _opposite(std, q):
+            h = hits.setdefault((rc, q), {"lab": lab, "cum": None, "q3": None, "opp": _opposite(std, q)})
+        else:
+            continue
         h["q3" if _is_3m(r, f) else "cum"] = h["q3" if _is_3m(r, f) else "cum"] or f["value"]
     out = []
     for (rc, q), h in hits.items():
+        if h.get("opp"):
+            opp = h["opp"]
+            ol = std.label_ko.get(opp, opp)
+            if h["cum"]:
+                out.append(_f(r, "G5B-058", rc, q, f"손실 전용 행 '{h['lab']}'에 음수 {h['cum']} — 반대 요소 '{ol}'({opp}) 행에 양수로"))
+            else:
+                out.append(_f(r, "G5B-058", rc, q, f"손실 전용 행 '{h['lab']}'의 3개월 열에 음수 {h['q3']} — 누적 열은 양수, 3개월 차감 결과인지 확인(반대 요소 '{ol}')",
+                              basis="약함"))
+            continue
         if h["cum"] and "Revenue" in _local(q):
             # 수익(Revenue) 요소는 짝이 되는 손실 행이 없다(예: 계약잔액 변동표 감소 행에 공사수익 음수)
             out.append(_f(r, "G5B-058", rc, q, f"수익 행 '{h['lab']}'에 음수 {h['cum']} — 수익 요소는 음수로 쓰지 않음. 변동표의 감소라면 변동 전용 행 사용"))
