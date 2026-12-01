@@ -12,7 +12,7 @@ import json
 import os
 import re
 
-VERSION = "1.02"
+VERSION = "1.03"
 REPO = "provance1234-creator/xbrl-check"
 API_URL_PATH = f"/repos/{REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases/latest"

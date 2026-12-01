@@ -1191,7 +1191,7 @@ def check_carrying_ext_member(r, std):
             level, why = REV, "자산 종류로 보이는 확장 멤버 — 자산 종류는 자산의 분류 축 등에 구성"
         seen.add((rc, m))
         out.append(Finding(S6, "장부금액 축에 확장 멤버", level, rc, m,
-                           f"'{r.label(m)}' — {why} (작성가이드 p124)", table=t, extra={"basis": "명확"}))
+                           f"'{r.label(m)}' — {why} (작성가이드 p124)", table=t, extra={"basis": "명확", "axis": ax}))
     return out
 
 

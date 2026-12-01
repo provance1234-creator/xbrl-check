@@ -60,6 +60,11 @@ def apply(results, std):
         for f in res["findings"]:
             elems = structure_of(f, std)
             pages = ex.find(elems) if elems else []
+            # 축-멤버 위치 검출은 같은 쪽에 함께 나오는 것만으로는 부족 — 그 쪽 모범사례 매핑에서 멤버가 바로 그 축 아래여야 허용
+            # (p195는 토지를 유형자산의 분류 축 아래에 두고 장부금액 축은 따로 씀 → 장부금액 축 아래 토지는 허용 아님, p124 오류 사례)
+            ax = f.extra.get("axis")
+            if pages and ax:
+                pages = [p for p in pages if p in std.guide_pairs.get(ax, {}).get(f.element, ())]
             if pages:
                 f.extra["note"] = f"작성가이드 p{'·'.join(map(str, pages[:3]))} 모범사례에 같은 구조 — 허용"
                 allowed.append((f, pages))

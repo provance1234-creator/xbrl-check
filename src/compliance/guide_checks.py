@@ -1066,7 +1066,9 @@ def g5_019(r, std):
             for a, b in nums:
                 rcs[a].append((rc, b))
         for a, xs in sorted(rcs.items()):
-            if len(xs) >= 2 and any(b is None for _, b in xs):
+            # 원래 주석(하위 번호 없음) 하나 + 다른 목차로 옮긴 부분 '13-1','13-2'는 가이드 p115 예시 그대로 → 통과.
+            # 하위 번호 없는 같은 번호가 두 목차 이상일 때만 검출
+            if sum(1 for _, b in xs if b is None) >= 2:
                 for rc, b in xs:
                     out.append(_f(r, "G5-019", rc, rc, f"주석 번호 {a}을(를) {len(xs)}개 목차에 사용 — 나눈 경우 '{a}-1', '{a}-2' 하위 번호",
                                   basis="약함"))
@@ -1555,15 +1557,20 @@ def g5b_053(r, std):
     inst = {end, py_end, date(end.year - 2, 12, 31), same_py}
     dur = {(fy, end), (q_start, end), (date(end.year - 1, 1, 1), same_py),
            (q_start.replace(year=q_start.year - 1), same_py), (date(end.year - 1, 1, 1), py_end)}
+    # 사업보고서(기말 12-31) 본문은 전전기까지 3기 표시 → 전전기 기간·전전기초(자본변동표 기초 잔액) 시점은 정상
+    annual = end.month == 12 and end.day == 31
+    body_inst = {date(end.year - 3, 12, 31)} if annual else set()
+    body_dur = {(date(end.year - 2, 1, 1), date(end.year - 2, 12, 31))} if annual else set()
     bad = Counter()
     first = {}
     for f, rc in _facts(r):
         c = _ctx(r, f)
+        body = bool(rc) and rc[:2] in ("D1", "D2", "D3", "D4", "D5", "D6")
         if c.get("instant"):
-            ok = _ymd(c["instant"]) in inst
+            ok = _ymd(c["instant"]) in inst or (body and _ymd(c["instant"]) in body_inst)
             k = c["instant"]
         else:
-            ok = (_ymd(c.get("start")), _ymd(c.get("end"))) in dur
+            ok = (_ymd(c.get("start")), _ymd(c.get("end"))) in dur or (body and (_ymd(c.get("start")), _ymd(c.get("end"))) in body_dur)
             k = f"{c.get('start')}~{c.get('end')}"
         if not ok:
             bad[k] += 1
