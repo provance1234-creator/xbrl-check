@@ -38,7 +38,7 @@ DART에 공시된 다른 회사의 XBRL도 점검할 수 있습니다. 받은 **
 이 프로그램이 안전한지 직접 확인하실 수 있습니다.
 
 - **VirusTotal 검사 결과**: 전 세계 여러 백신으로 검사한 공개 결과입니다. 누구나 아래에서 직접 확인할 수 있습니다.
-  - 내려받는 `XBRL_check_v1.03.zip`: https://www.virustotal.com/gui/file/34bba15fd58a22e171b1b920a502111eccf60cf7de7f5476f75a9002ff9ed80b
+  - 내려받는 `XBRL_check_v1.03.zip`: https://www.virustotal.com/gui/file/34bba15fd58a22e171b1b920a502111eccf60cf7de7f5476f75a9002ff9ed80b (탐지 없음, 0/65)
   - 압축을 푼 `XBRL_check.exe`(v1.03): https://www.virustotal.com/gui/file/54309823d8e3c24f19cd2fa46565e6c4962572e8d27b28ce45bee61ce4dfdc6c
   - v1.0 실행 파일은 Microsoft Defender가 `Trojan:Win32/Wacatac.B!ml`로 탐지한 적이 있습니다. 끝의 `!ml`은 **기계학습 추정**이라는 표시로, 파이썬을 변환해 만든 실행 파일에서 자주 나오는 오진입니다. v1.01부터는 Microsoft를 포함한 백신 모두 "탐지 없음"이었지만, PC의 백신이 따로 판단해 막을 수도 있습니다.
   - Defender가 파일을 격리하면 Windows 보안 → 바이러스 및 위협 방지 → 보호 기록에서 "허용"하거나, 소스에서 직접 빌드해 쓰실 수 있습니다(아래 "소스에서 실행·빌드").
